@@ -2,48 +2,128 @@ import * as THREE from 'three'
 import { tileX, tileZ } from './city'
 import { OUT_OF_REACH, TILES, type View } from './sim'
 
-const BONE = new THREE.MeshBasicMaterial({ color: 0xffffff })
-const RED = new THREE.MeshBasicMaterial({ color: 0xff3344 })
+const RED = new THREE.MeshBasicMaterial({ color: 0xff0818 })
+const cloth = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.95 })
+const WHITES = cloth(0xc9ced6)
+const DARK_COAT = cloth(0x2d3036)
+const GEAR = cloth(0x4a4b45)
+const SKIN = cloth(0xa9826c)
+const STEEL = new THREE.MeshStandardMaterial({ color: 0x25272a, roughness: 0.45, metalness: 0.7 })
+const CANVAS = new THREE.MeshStandardMaterial({ color: 0x74735f, roughness: 1, side: THREE.DoubleSide })
+const SAND = cloth(0x8d8064)
+const SNOW = cloth(0xdfe6f0)
 const BONE_MARK = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true })
-const RED_MARK = new THREE.MeshBasicMaterial({ color: 0xff3344, depthTest: false, transparent: true })
-const SHADE = new THREE.MeshBasicMaterial({ color: 0x777777 })
+const RED_MARK = new THREE.MeshBasicMaterial({ color: 0xff0818, depthTest: false, transparent: true })
 
-const MARKER_HEIGHT = 0.75
+const MARKER_HEIGHT = 0.26
 
 function part(geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material)
   mesh.position.set(x, y, z)
+  mesh.castShadow = mesh.receiveShadow = true
   return mesh
 }
 
-/** Three soldiers standing in the street at the front edge of their tile. */
+/** Winter infantry about 0.13 high: helmet, padded coat, pack, boots and a rifle held ready. */
+function soldier(friendly: boolean, stride: number): THREE.Group {
+  const body = new THREE.Group()
+  const coat = friendly ? WHITES : DARK_COAT
+  for (const side of [-1, 1]) {
+    const leg = part(new THREE.CapsuleGeometry(0.0095, 0.034, 3, 8), coat, side * 0.012, 0.031, side * stride)
+    leg.rotation.x = -side * stride * 14
+    body.add(leg, part(new THREE.BoxGeometry(0.016, 0.012, 0.028), STEEL, side * 0.012, 0.006, side * stride * 1.9 + 0.004))
+    const arm = part(new THREE.CapsuleGeometry(0.0075, 0.03, 3, 8), coat, side * 0.022, 0.082, 0.014)
+    arm.rotation.set(-1, 0, side * -0.45)
+    body.add(arm)
+  }
+  body.add(part(new THREE.CapsuleGeometry(0.0195, 0.03, 4, 10).scale(1.05, 1, 0.8), coat, 0, 0.08, 0))
+  body.add(part(new THREE.CylinderGeometry(0.0205, 0.0205, 0.007, 10).scale(1.05, 1, 0.85), GEAR, 0, 0.062, 0))
+  body.add(part(new THREE.CapsuleGeometry(0.014, 0.018, 3, 8), GEAR, 0, 0.088, -0.024))
+  body.add(part(new THREE.SphereGeometry(0.0115, 10, 8), SKIN, 0, 0.12, 0.002))
+  body.add(part(new THREE.SphereGeometry(0.0155, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), friendly ? WHITES : STEEL, 0, 0.121, 0))
+  const rifle = new THREE.Group()
+  rifle.add(part(new THREE.BoxGeometry(0.005, 0.009, 0.045), STEEL, 0, 0, 0))
+  rifle.add(part(new THREE.CylinderGeometry(0.0017, 0.0017, 0.04, 6).rotateX(Math.PI / 2), STEEL, 0, 0.002, 0.04))
+  rifle.add(part(new THREE.BoxGeometry(0.004, 0.016, 0.007), STEEL, 0, -0.01, 0.004))
+  rifle.position.set(0.006, 0.08, 0.034)
+  rifle.rotation.set(0.25, -0.5, 0)
+  body.add(rifle)
+  if (!friendly) body.add(part(new THREE.CylinderGeometry(0.0085, 0.0085, 0.008, 8), RED, 0.024, 0.09, 0.008))
+  return body
+}
+
+/** Four soldiers in loose file on the street at the front edge of their tile. */
 function squad(friendly: boolean): THREE.Group {
   const group = new THREE.Group()
-  const coat = friendly ? BONE : RED
-  for (const [x, z] of [[-0.18, 0.4], [0, 0.46], [0.18, 0.4]]) {
-    group.add(part(new THREE.BoxGeometry(0.1, 0.2, 0.08), coat, x, 0.14, z))
-    group.add(part(new THREE.SphereGeometry(0.055, 6, 5), coat, x, 0.3, z))
-    group.add(part(new THREE.BoxGeometry(0.03, 0.03, 0.2), SHADE, x + 0.05, 0.18, z + 0.07))
+  for (const [x, z, turn] of [[-0.15, 0.47, 0.5], [-0.04, 0.5, 1.1], [0.07, 0.465, 1.6], [0.18, 0.495, 0.9]]) {
+    const trooper = soldier(friendly, 0.012)
+    trooper.position.set(x, 0, z)
+    trooper.rotation.y = turn
+    group.add(trooper)
   }
   // The marker ignores depth so a squad is never lost behind a tower.
-  const marker = part(new THREE.OctahedronGeometry(0.13).scale(1, 1.5, 1), friendly ? BONE_MARK : RED_MARK, 0, MARKER_HEIGHT, 0.4)
+  const marker = part(new THREE.ConeGeometry(0.045, 0.075, 4).rotateX(Math.PI), friendly ? BONE_MARK : RED_MARK, 0, MARKER_HEIGHT, 0.48)
   marker.renderOrder = 2
+  marker.castShadow = false
   group.add(marker)
+  if (friendly) {
+    const lamp = new THREE.PointLight(0xffc88a, 0.35, 2.2, 1.6)
+    lamp.position.set(0, 0.28, 0.6)
+    group.add(lamp)
+  }
   return group
 }
 
-/** A camp: low wall, one tent, a radio mast. */
+function tent(x: number, z: number, turn: number): THREE.Group {
+  const group = new THREE.Group()
+  const shape = new THREE.Shape([[-0.1, 0], [-0.09, 0.06], [0, 0.12], [0.09, 0.06], [0.1, 0]].map(([a, b]) => new THREE.Vector2(a, b)))
+  group.add(part(new THREE.ExtrudeGeometry(shape, { depth: 0.26, bevelEnabled: false }), CANVAS, 0, 0, -0.13))
+  for (const side of [-1, 1]) {
+    const drift = part(new THREE.BoxGeometry(0.1, 0.006, 0.25), SNOW, side * 0.046, 0.094, 0)
+    drift.rotation.z = -side * 0.588
+    group.add(drift)
+  }
+  group.add(part(new THREE.BoxGeometry(0.05, 0.075, 0.004), STEEL, 0, 0.038, 0.132))
+  group.position.set(x, 0.012, z)
+  group.rotation.y = turn
+  return group
+}
+
+/** A field camp: sandbag wall, tents, generator, crates and a radio mast with a red beacon. */
 function camp(friendly: boolean): THREE.Group {
   const group = new THREE.Group()
-  const mark = friendly ? BONE : RED
-  for (const side of [-0.44, 0.44]) {
-    group.add(part(new THREE.BoxGeometry(0.94, 0.12, 0.06), SHADE, 0, 0.06, side))
-    group.add(part(new THREE.BoxGeometry(0.06, 0.12, 0.94), SHADE, side, 0.06, 0))
+  group.add(part(new THREE.BoxGeometry(0.92, 0.012, 0.92), SNOW, 0, 0.006, 0))
+  const bag = new THREE.CapsuleGeometry(0.014, 0.034, 3, 7).rotateZ(Math.PI / 2)
+  const bags = new THREE.InstancedMesh(bag, SAND, 200)
+  bags.castShadow = bags.receiveShadow = true
+  const pose = new THREE.Object3D()
+  let count = 0
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 14; i++) {
+      const along = -0.41 + i * 0.062 + (row % 2) * 0.03
+      for (const [x, z, turn] of [[along, 0.42, 0], [along, -0.42, 0], [0.42, along, Math.PI / 2], [-0.42, along, Math.PI / 2]]) {
+        if (z === 0.42 && Math.abs(x) < 0.08) continue
+        pose.position.set(x, 0.024 + row * 0.023, z)
+        pose.rotation.y = turn + Math.sin(i * 7 + row) * 0.08
+        pose.updateMatrix()
+        bags.setMatrixAt(count++, pose.matrix)
+      }
+    }
   }
-  const tent = part(new THREE.ConeGeometry(0.27, 0.32, 4), mark, -0.12, 0.16, -0.05)
-  tent.rotation.y = Math.PI / 4
-  group.add(tent, part(new THREE.BoxGeometry(0.03, 1.3, 0.03), mark, 0.27, 0.65, -0.25))
-  group.add(part(new THREE.SphereGeometry(0.06, 6, 5), RED, 0.27, 1.33, -0.25))
+  bags.count = count
+  group.add(bags, tent(-0.22, -0.18, 0.1), tent(0.06, -0.2, -0.05), tent(-0.24, 0.19, 1.45))
+  group.add(part(new THREE.BoxGeometry(0.12, 0.06, 0.07), STEEL, 0.28, 0.045, 0.2))
+  group.add(part(new THREE.CylinderGeometry(0.006, 0.006, 0.05, 8), STEEL, 0.32, 0.09, 0.2))
+  for (const [x, y, z] of [[0.1, 0.035, 0.24], [0.155, 0.035, 0.22], [0.125, 0.08, 0.23]]) group.add(part(new THREE.BoxGeometry(0.046, 0.044, 0.046), SAND, x, y, z))
+  // Lattice mast.
+  for (const [x, z] of [[-0.02, -0.02], [0.02, -0.02], [0, 0.022]]) group.add(part(new THREE.CylinderGeometry(0.0025, 0.004, 0.95, 5), STEEL, 0.3 + x, 0.48, -0.26 + z))
+  for (let y = 0.08; y < 0.94; y += 0.07) group.add(part(new THREE.TorusGeometry(0.022, 0.0018, 4, 3), STEEL, 0.3, y, -0.26).rotateX(Math.PI / 2))
+  group.add(part(new THREE.SphereGeometry(0.015, 10, 8), RED, 0.3, 0.97, -0.26))
+  if (friendly) {
+    const fire = new THREE.PointLight(0xffb066, 0.7, 4, 1.5)
+    fire.position.set(0, 0.35, 0.05)
+    group.add(fire)
+  }
   return group
 }
 
@@ -54,13 +134,12 @@ export class Pieces {
   private readonly camps = new Map<number, THREE.Group>()
   private readonly goals = new Map<number, THREE.Vector3>()
   private readonly reach = new THREE.InstancedMesh(
-    new THREE.RingGeometry(0.3, 0.36, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }), TILES)
+    new THREE.RingGeometry(0.655, 0.685, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }), TILES)
 
   constructor() {
     this.reach.count = 0
     this.reach.frustumCulled = false
-    this.reach.renderOrder = 1
     this.group.add(this.reach)
   }
 
@@ -80,7 +159,9 @@ export class Pieces {
       }
     }
     for (const unit of view.units) {
-      const goal = new THREE.Vector3(tileX(unit.tile), 0, tileZ(unit.tile))
+      // Inside a camp the squad stands behind the sandbags instead of out on the street.
+      const inCamp = view.bases.some(b => b.tile === unit.tile)
+      const goal = new THREE.Vector3(tileX(unit.tile), 0, tileZ(unit.tile) - (inCamp ? 0.14 : 0))
       this.goals.set(unit.id, goal)
       if (!this.squads.has(unit.id)) {
         const model = squad(unit.owner === 0)
@@ -101,7 +182,7 @@ export class Pieces {
   /** Where a squad's marker floats, for picking it on screen. */
   markerOf(unit: number): THREE.Vector3 | null {
     const model = this.squads.get(unit)
-    return model ? model.position.clone().add(new THREE.Vector3(0, MARKER_HEIGHT, 0.4)) : null
+    return model ? model.position.clone().add(new THREE.Vector3(0, MARKER_HEIGHT, 0.48)) : null
   }
 
   /** Marks where the selected squad can go. */
@@ -110,7 +191,7 @@ export class Pieces {
     let count = 0
     costs?.forEach((cost, tile) => {
       if (cost === OUT_OF_REACH || tile === standing) return
-      pose.position.set(tileX(tile), 0.03, tileZ(tile))
+      pose.position.set(tileX(tile), 0.035, tileZ(tile))
       pose.updateMatrix()
       this.reach.setMatrixAt(count++, pose.matrix)
     })

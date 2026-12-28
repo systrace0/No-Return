@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { createModels, type Model } from './buildings'
+import { createMaterials, streetTexture } from './materials'
 import { Fog, Kind, SIZE, TILES, type View } from './sim'
 
 export const tileX = (tile: number) => (tile % SIZE) - SIZE / 2 + 0.5
@@ -10,62 +12,53 @@ export function tileAt(x: number, z: number): number | null {
   return column < 0 || row < 0 || column >= SIZE || row >= SIZE ? null : row * SIZE + column
 }
 
-const MAX_BLOCKS = TILES * 4
-const HOMES = [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]
-
-/** Repeatable per-tile randomness, so a building looks the same every time. */
+/** Repeatable per-tile randomness, so a tile looks the same every time. */
 function hash(tile: number, salt: number): number {
   const n = Math.sin(tile * 127.1 + salt * 311.7) * 43758.5453
   return n - Math.floor(n)
 }
 
-function windowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas')
-  canvas.width = 32
-  canvas.height = 64
-  const pen = canvas.getContext('2d')!
-  pen.fillStyle = '#555'
-  pen.fillRect(0, 0, 32, 64)
-  for (let y = 2; y < 64; y += 6) {
-    for (let x = 2; x < 32; x += 6) {
-      pen.fillStyle = hash(x, y) > 0.8 ? '#fff' : '#1c1c1c'
-      pen.fillRect(x, y, 3, 3)
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.magFilter = THREE.NearestFilter
-  return texture
-}
+type Lot = { mesh: THREE.InstancedMesh; slot: number; turn: number }
 
-/** Buildings, ground and trees. Light is worked out per tile, so darkness is the fog of war. */
+/** Streets and buildings. Each tile's instance colour is its light level, which is the fog of war. */
 export class City {
   readonly group = new THREE.Group()
+  private readonly materials = createMaterials()
   private readonly ground: THREE.InstancedMesh
-  private readonly blocks: THREE.InstancedMesh
-  private readonly trees: THREE.InstancedMesh
+  private readonly water: THREE.InstancedMesh
+  private readonly meshes: Record<keyof ReturnType<typeof createModels>, THREE.InstancedMesh[]>
+  private readonly lots: (Lot | null)[] = new Array(TILES).fill(null)
   private readonly light = new Float32Array(TILES)
   private readonly goal = new Float32Array(TILES)
   private readonly rise = new Float32Array(TILES).fill(1)
-  private view: View | null = null
-  private settled = false
   private readonly pose = new THREE.Object3D()
   private readonly color = new THREE.Color()
+  private view: View | null = null
+  private settled = false
 
   constructor() {
-    const windows = windowTexture()
-    const side = (shade: number) =>
-      new THREE.MeshBasicMaterial({ map: windows, color: new THREE.Color(shade, shade, shade) })
-    const snow = new THREE.MeshBasicMaterial({ color: 0xffffff })
-    const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
-    this.blocks = new THREE.InstancedMesh(box, [side(0.5), side(0.85), snow, snow, side(0.7), side(0.4)], MAX_BLOCKS)
     const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-    this.ground = new THREE.InstancedMesh(flat, new THREE.MeshBasicMaterial(), TILES)
-    const cone = new THREE.ConeGeometry(0.11, 0.42, 5).translate(0, 0.21, 0)
-    this.trees = new THREE.InstancedMesh(cone, new THREE.MeshBasicMaterial(), TILES * 4)
-    for (const mesh of [this.blocks, this.ground, this.trees]) {
-      mesh.frustumCulled = false
-      this.group.add(mesh)
+    const street = streetTexture()
+    this.ground = this.instanced(flat, new THREE.MeshStandardMaterial({ map: street.map, bumpMap: street.bump, roughness: 0.8 }))
+    this.water = this.instanced(flat, new THREE.MeshStandardMaterial({ color: 0x1b2632, roughness: 0.25, metalness: 0.3 }))
+    this.ground.castShadow = this.water.castShadow = false
+    const models = createModels()
+    const place = (list: Model[]) => list.map(m => this.instanced(m.geometry, m.surfaces.map(s => this.materials[s])))
+    this.meshes = {
+      outline: place(models.outline), homes: place(models.homes), offices: place(models.offices),
+      towers: place(models.towers), shops: place(models.shops), parks: place(models.parks), bridge: place(models.bridge),
     }
+  }
+
+  private instanced(geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[]): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, material, TILES)
+    mesh.count = 0
+    mesh.frustumCulled = false
+    mesh.castShadow = mesh.receiveShadow = true
+    // Create the colours now: adding them later would force every shader to compile again.
+    mesh.setColorAt(0, this.color.setScalar(0))
+    this.group.add(mesh)
+    return mesh
   }
 
   reset(): void {
@@ -77,80 +70,73 @@ export class City {
     for (let t = 0; t < TILES; t++) {
       const fog = view.fog[t]
       if (this.view && this.view.fog[t] === Fog.Unseen && fog !== Fog.Unseen) this.rise[t] = 0.15
-      let level = fog === Fog.Visible ? 0.52 : fog === Fog.Explored ? 0.2 : 0.075
-      if (fog === Fog.Visible) {
-        for (const lamp of [...view.units.filter(u => u.owner === 0), ...view.bases.filter(b => b.owner === 0)]) {
-          const away = Math.hypot(tileX(t) - tileX(lamp.tile), tileZ(t) - tileZ(lamp.tile))
-          level = Math.max(level, 0.95 - away * 0.2)
-        }
-      }
-      this.goal[t] = level
+      this.goal[t] = fog === Fog.Visible ? 1 : fog === Fog.Explored ? 0.3 : 0.05
     }
     this.view = view
     this.settled = false
+    this.assignLots(view)
+  }
+
+  private assignLots(view: View): void {
+    for (const mesh of [this.ground, this.water, ...Object.values(this.meshes).flat()]) mesh.count = 0
+    const based = new Set(view.bases.map(b => b.tile))
+    for (let t = 0; t < TILES; t++) {
+      const kind = view.kinds[t]
+      this.lots[t] = null
+      if (based.has(t)) continue
+      let list: THREE.InstancedMesh[]
+      let turn = Math.floor(hash(t, 3) * 4)
+      if (kind === Kind.Water) list = [this.water]
+      else if (kind === Kind.Bridge) {
+        list = this.meshes.bridge
+        turn = view.kinds[t - 1] !== Kind.Water && view.kinds[t + 1] !== Kind.Water ? 0 : 1
+      }
+      else if (view.fog[t] === Fog.Unseen) list = this.meshes.outline
+      else if (kind === Kind.Tower) list = this.meshes.towers
+      else if (kind === Kind.Offices) list = this.meshes.offices
+      else if (kind === Kind.Park) list = this.meshes.parks
+      else if (kind === Kind.Shop) list = this.meshes.shops
+      else list = this.meshes.homes
+      const mesh = list[Math.floor(hash(t, 7) * list.length)]
+      this.lots[t] = { mesh, slot: mesh.count++, turn }
+    }
   }
 
   update(seconds: number): void {
     if (!this.view || this.settled) return
-    let change = 0
     const ease = 1 - Math.exp(-seconds * 5)
-    let blocks = 0
-    let trees = 0
-    const based = new Set(this.view.bases.map(b => b.tile))
+    let change = 0
+    let streets = 0
     for (let t = 0; t < TILES; t++) {
       change = Math.max(change, Math.abs(this.goal[t] - this.light[t]), 1 - this.rise[t])
       this.light[t] += (this.goal[t] - this.light[t]) * ease
       this.rise[t] += (1 - this.rise[t]) * ease
-      const light = this.light[t]
+      this.color.setScalar(this.light[t])
       const kind = this.view.kinds[t]
-      const x = tileX(t)
-      const z = tileZ(t)
       const water = kind === Kind.Water
-      const street = water ? 0 : kind === Kind.Park ? 0.85 : 0.5
-      this.pose.position.set(x, water ? -0.25 : 0, z)
-      this.pose.scale.set(0.97, 1, 0.97)
-      this.pose.updateMatrix()
-      this.ground.setMatrixAt(t, this.pose.matrix)
-      this.ground.setColorAt(t, this.color.setScalar(water ? light * 0.12 : light * street))
-      if (water || based.has(t)) continue
-
-      const block = (dx: number, dz: number, w: number, h: number, d: number, shade = 1) => {
-        this.pose.position.set(x + dx, 0, z + dz)
-        this.pose.scale.set(w, h * this.rise[t], d)
+      this.pose.position.set(tileX(t), water ? -0.25 : 0, tileZ(t))
+      this.pose.rotation.y = 0
+      this.pose.scale.setScalar(1)
+      if (!water && kind !== Kind.Bridge) {
         this.pose.updateMatrix()
-        this.blocks.setMatrixAt(blocks, this.pose.matrix)
-        this.blocks.setColorAt(blocks++, this.color.setScalar(Math.min(1, light * shade)))
+        this.ground.setMatrixAt(streets, this.pose.matrix)
+        this.ground.setColorAt(streets++, this.color)
       }
-      if (kind === Kind.Bridge) {
-        block(0, 0, 0.98, 0.05, 0.98, 1.5)
-      } else if (kind === Kind.Park) {
-        for (let i = 0; i < 4; i++) {
-          this.pose.position.set(x + hash(t, i) * 0.8 - 0.4, 0, z + hash(t, i + 9) * 0.8 - 0.4)
-          this.pose.scale.setScalar((0.7 + hash(t, i + 5) * 0.7) * this.rise[t])
-          this.pose.updateMatrix()
-          this.trees.setMatrixAt(trees, this.pose.matrix)
-          this.trees.setColorAt(trees++, this.color.setScalar(light * 0.55))
-        }
-      } else if (kind === Kind.Tower) {
-        const height = 1.1 + hash(t, 1) * 1.5
-        block(0, 0, 0.72, height * 0.55, 0.72)
-        block(0, 0, 0.44, height, 0.44)
-      } else if (kind === Kind.Offices) {
-        block(-0.2, 0, 0.36, 0.5 + hash(t, 1) * 0.6, 0.76)
-        block(0.22, -0.14, 0.34, 0.35 + hash(t, 2) * 0.6, 0.46)
-      } else if (kind === Kind.Shop) {
-        block(0, 0.05, 0.74, 0.2, 0.5, 1.5)
-        block(0.3, -0.34, 0.06, 0.55, 0.06, 2.2)
-      } else {
-        HOMES.forEach(([dx, dz], i) => block(dx, dz, 0.3, 0.16 + hash(t, i) * 0.22, 0.32))
+      const lot = this.lots[t]
+      if (!lot) continue
+      if (!water) {
+        this.pose.rotation.y = lot.turn * Math.PI / 2
+        this.pose.scale.y = this.rise[t]
       }
+      this.pose.updateMatrix()
+      lot.mesh.setMatrixAt(lot.slot, this.pose.matrix)
+      lot.mesh.setColorAt(lot.slot, this.color)
     }
+    this.ground.count = streets
     this.settled = change < 0.002
-    this.blocks.count = blocks
-    this.trees.count = trees
-    for (const mesh of [this.blocks, this.ground, this.trees]) {
+    for (const mesh of [this.ground, this.water, ...Object.values(this.meshes).flat()]) {
       mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.instanceColor!.needsUpdate = true
     }
   }
 }

@@ -5,13 +5,16 @@ description: Visual rules for Lockdown NYC. Use before adding or changing any 3D
 
 # The look
 
-The game reads as a printed technical drawing of a dark, frozen city.
+A real, frozen New York at night, seen through a printed dot pattern. The world is believable; the dither is an
+overlay and never an excuse for blocky or untextured models.
 
-- **Inks:** `#0b0b0c`, dim grey, ash, bone `#ece7d9`, and one red `#f54052`. Add no other colour. The
-  shader in `web/src/dither.ts` turns every scene brightness into these inks.
+- **Colour:** cold moonlight, warm lamps and windows, both muted by the grade in `web/src/dither.ts`. Interface
+  colours are `#0b0b0c`, ash, bone `#ece7d9` and one red `#f54052`.
 - **Red** means "act here" or "danger". Enemies, live values and the camera outline use it. Decoration does not.
 - **Light is information.** Tile brightness comes from fog of war. Never light a tile the player cannot see.
-- **Shapes:** a few plain boxes and cones. If it does not read as a silhouette at normal zoom, simplify it.
+- **Buildings** come from real New York types (`web/src/buildings.ts`): stoops, cornices, fire escapes, water tanks,
+  setbacks. Every surface uses a textured material from `web/src/materials.ts` at world scale, with snow where it
+  would settle. Only unseen city stays a plain outline, because detail there would leak information.
 - **Always findable:** anything the player commands needs a marker that shows through buildings.
 - **Interface:** Departure Mono only. Labels are lowercase `name: value` with the value in red, on a thin red
   line. No panels with rounded corners, shadows, gradients, icon grids or emoji.

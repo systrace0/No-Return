@@ -1,38 +1,30 @@
 import * as THREE from 'three'
 
-/** Draws the scene small, then prints it in four inks plus one red with an ordered dot pattern. */
+/** Renders the city at full detail, grades it, then lays an ordered dot pattern over the picture. */
 export class DitherPass {
-  private readonly target = new THREE.WebGLRenderTarget(1, 1, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-  })
+  private readonly target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private readonly material = new THREE.ShaderMaterial({
-    uniforms: { image: { value: this.target.texture }, size: { value: new THREE.Vector2() } },
+    uniforms: { image: { value: this.target.texture }, dot: { value: 2 }, strength: { value: 0.5 } },
     vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: /* glsl */ `
       uniform sampler2D image;
-      uniform vec2 size;
+      uniform float dot;
+      uniform float strength;
       varying vec2 at;
       float bayer2(vec2 p) { p = floor(p); return fract(p.x * 0.5 + p.y * p.y * 0.75); }
       float bayer4(vec2 p) { return bayer2(p * 0.5) * 0.25 + bayer2(p); }
-      vec3 ink(float level) {
-        if (level < 0.5) return vec3(0.043, 0.043, 0.047);
-        if (level < 1.5) return vec3(0.225, 0.22, 0.21);
-        if (level < 2.5) return vec3(0.55, 0.54, 0.5);
-        return vec3(0.925, 0.905, 0.85);
-      }
+      vec3 film(vec3 c) { return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); }
       void main() {
-        vec3 c = texture2D(image, at).rgb;
-        float dots = bayer4(at * size) + 0.03;
-        float redness = c.r - max(c.g, c.b);
-        if (redness > 0.12) {
-          vec3 dark = vec3(0.36, 0.08, 0.1);
-          gl_FragColor = vec4(c.r > dots * 0.9 ? vec3(0.96, 0.25, 0.32) : dark, 1.0);
-          return;
-        }
-        float light = dot(c, vec3(0.3, 0.59, 0.11));
-        gl_FragColor = vec4(ink(floor(light * 3.0 + dots)), 1.0);
+        vec3 c = pow(film(texture2D(image, at).rgb), vec3(1.0 / 2.2));
+        float light = c.r * 0.3 + c.g * 0.59 + c.b * 0.11;
+        bool signal = c.r - max(c.g, c.b) > 0.42;
+        // Hold colour back so the red signals stay the only strong hue.
+        vec3 calm = signal ? vec3(0.96, 0.25, 0.32) : mix(vec3(light) * vec3(1.0, 0.985, 0.95), c, 0.4);
+        float steps = 5.0;
+        float level = floor(light * steps + bayer4(gl_FragCoord.xy / dot) + 0.03) / steps;
+        vec3 dotted = signal ? calm : calm * (level / max(light, 0.02));
+        gl_FragColor = vec4(mix(calm, dotted, strength) + vec3(0.03, 0.03, 0.034), 1.0);
       }`,
   })
   private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material)
@@ -41,10 +33,10 @@ export class DitherPass {
     this.quad.frustumCulled = false
   }
 
-  resize(width: number, height: number): void {
-    const dot = 2
-    this.target.setSize(Math.ceil(width / dot), Math.ceil(height / dot))
-    this.material.uniforms.size.value.set(this.target.width, this.target.height)
+  resize(): void {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
+    this.target.setSize(size.x, size.y)
+    this.material.uniforms.dot.value = Math.max(1, Math.round(1.5 * this.renderer.getPixelRatio()))
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera): void {

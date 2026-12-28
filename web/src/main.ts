@@ -10,17 +10,26 @@ import './style.css'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
-// Colours are final ink levels, not physical light, so three.js must not convert them.
-THREE.ColorManagement.enabled = false
 const canvas = el<HTMLCanvasElement>('city')
-const renderer = new THREE.WebGLRenderer({ canvas })
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace
+const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: 'high-performance' })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.shadowMap.enabled = true
 const dither = new DitherPass(renderer)
 const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x04060a)
+scene.fog = new THREE.Fog(0x04060a, 22, 60)
+scene.add(new THREE.HemisphereLight(0x8fa9d6, 0x2c2a30, 0.7))
+const moon = new THREE.DirectionalLight(0xb4caff, 1.35)
+moon.castShadow = true
+moon.shadow.mapSize.set(4096, 4096)
+moon.shadow.bias = -0.0006
+moon.shadow.normalBias = 0.008
+Object.assign(moon.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 50 })
+scene.add(moon, moon.target)
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200)
 const controls = new MapControls(camera, canvas)
 controls.enableDamping = true
-controls.minDistance = 4
+controls.minDistance = 2
 controls.maxDistance = 34
 controls.minPolarAngle = 0.35
 controls.maxPolarAngle = 1.2
@@ -29,11 +38,12 @@ const city = new City()
 const pieces = new Pieces()
 scene.add(city.group, pieces.group)
 
+const MOON_OFFSET = new THREE.Vector3(-10, 15, 9)
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const flakes = new Float32Array(900 * 3).map(() => Math.random())
 const snow = new THREE.Points(
   new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(flakes, 3)),
-  new THREE.PointsMaterial({ color: 0xbbbbbb, size: 1, sizeAttenuation: false }))
+  new THREE.PointsMaterial({ color: 0x9fb0c8, size: 2, sizeAttenuation: false, transparent: true, opacity: 0.7 }))
 snow.scale.set(26, 9, 26)
 snow.frustumCulled = false
 scene.add(snow)
@@ -73,7 +83,7 @@ function startMatch(seed: number, count: number): void {
   refresh()
   const home = view.bases.find(b => b.owner === 0)!
   controls.target.set(tileX(home.tile), 0, tileZ(home.tile))
-  camera.position.set(tileX(home.tile) + 5, 9, tileZ(home.tile) + 9)
+  camera.position.set(tileX(home.tile) + 1.7, 5.6, tileZ(home.tile) + 3.3)
 }
 
 function endRound(): void {
@@ -159,7 +169,7 @@ el('end').onclick = event => {
 
 function resize(): void {
   renderer.setSize(innerWidth, innerHeight, false)
-  dither.resize(innerWidth, innerHeight)
+  dither.resize()
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
@@ -178,6 +188,9 @@ renderer.setAnimationLoop(now => {
   controls.update()
   city.update(seconds)
   pieces.update(seconds)
+  // Whole steps keep shadow edges from crawling while the camera moves.
+  moon.target.position.set(Math.round(controls.target.x), 0, Math.round(controls.target.z))
+  moon.position.copy(moon.target.position).add(MOON_OFFSET)
   snow.position.set(controls.target.x - 13, 0, controls.target.z - 13)
   if (!calm) {
     for (let i = 1; i < flakes.length; i += 3) flakes[i] = (flakes[i] - seconds * 0.07 + 1) % 1

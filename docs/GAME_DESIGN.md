@@ -116,5 +116,5 @@ false numbers. Accuse one of your own and that squad loses its next turn.
 
 ## Look
 
-Ordered dots in four inks from black to bone, plus one red **(built)**. Red means "act here" or "danger" and
-nothing else. Interface labels are short `name: value` notes on thin red lines, like a technical drawing.
+A believable New York: detailed, textured buildings under moonlight and snow, with muted colour and an ordered
+dot pattern laid over the picture **(built)**. Red means "act here" or "danger" and nothing else. Interface labels are short `name: value` notes on thin red lines, like a technical drawing.
