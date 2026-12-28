@@ -8,6 +8,8 @@ Turn-based strategy in the browser. Read `docs/GAME_DESIGN.md` before changing a
 - `sim/`: every rule, in Blood. No rendering, no clock, no host access.
 - `sim/wasm.blood` and `web/src/sim.ts`: the two halves of the browser boundary. Change them together.
 - `web/`: three.js, UI and input. It shows state and sends commands. It never decides a rule.
+- `web/src/layout.ts`: the street plan. It may use only public geography (land, water, bridges, boroughs), so
+  the drawn city never hints at what a hidden tile contains.
 
 ## Rules that must hold
 

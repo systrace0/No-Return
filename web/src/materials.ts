@@ -1,11 +1,12 @@
 import * as THREE from 'three'
+import { SIZE, TILES } from './sim'
 
 /** World size of one texture repeat: four windows wide and four floors high. */
 export const REPEAT = 0.5
 
 export type Surface =
   | 'brick' | 'brownstone' | 'limestone' | 'glass' | 'trim' | 'snow' | 'metal'
-  | 'wood' | 'concrete' | 'asphalt' | 'bark' | 'storefront' | 'glow' | 'paint'
+  | 'wood' | 'concrete' | 'asphalt' | 'bark' | 'storefront' | 'glow' | 'paint' | 'glazing' | 'farWall' | 'cab' | 'street'
 
 type Pen = CanvasRenderingContext2D
 type Sheet = { color: Pen; height: Pen; glow: Pen }
@@ -97,8 +98,8 @@ function curtainWall(sheet: Sheet): void {
       const y = row * h + 40
       const pane = sheet.color.createLinearGradient(x, y, x + w, y + h)
       const k = between(0.6, 1.3)
-      pane.addColorStop(0, rgb(74, 92, 112, k))
-      pane.addColorStop(1, rgb(22, 29, 38, k))
+      pane.addColorStop(0, rgb(120, 146, 174, k))
+      pane.addColorStop(1, rgb(44, 58, 76, k))
       sheet.color.fillStyle = pane
       sheet.color.fillRect(x, y, w - 10, h - 46)
       fill(sheet.height, '#777', x, y, w - 10, h - 46)
@@ -162,31 +163,22 @@ function storefront(sheet: Sheet): void {
   }
 }
 
-/** One city tile seen from above: snowy asphalt on the rim, tyre tracks and crossings. */
-export function streetTexture(): { map: THREE.Texture; bump: THREE.Texture } {
-  const sheet = { color: pen(), height: pen(), glow: pen() }
-  noise(sheet, [62, 65, 72], 0.35, 4)
-  weather(sheet.color, 70, 0.3, true)
-  for (let i = 0; i < 1500; i++) {
-    const along = Math.random() * PX
-    const across = Math.random() > 0.5 ? between(0, 26) : between(60, 90)
-    const size = between(4, 22)
-    for (const [x, y] of [[along, across], [along, PX - across], [across, along], [PX - across, along]]) {
-      sheet.color.fillStyle = `rgba(214,224,238,${between(0.1, 0.5)})`
-      sheet.color.beginPath()
-      sheet.color.arc(x, y, size / 2, 0, 7)
-      sheet.color.fill()
+/** Ploughed asphalt: grit, trodden slush and leftover snow. */
+function street(sheet: Sheet): void {
+  noise(sheet, [58, 61, 68], 0.35, 4)
+  weather(sheet.color, 90, 0.3, true)
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * PX
+    const y = Math.random() * PX
+    const near = 0.5 + 0.5 * Math.sin((x / PX) * 12.566) * Math.cos((y / PX) * 18.85)
+    if (Math.random() > near) continue
+    for (const [p, tone] of [[sheet.color, '208,218,232'], [sheet.height, '255,255,255']] as const) {
+      p.fillStyle = `rgba(${tone},${between(0.08, 0.4)})`
+      p.beginPath()
+      p.ellipse(x, y, between(3, 18), between(2, 9), between(0, 3), 0, 7)
+      p.fill()
     }
   }
-  for (const corner of [100, PX - 100]) {
-    for (let i = 0; i < 5; i++) {
-      for (const edge of [6, PX - 76]) {
-        fill(sheet.color, 'rgba(225,228,232,.7)', corner - 6, edge + i * 14, 34, 7)
-        fill(sheet.color, 'rgba(225,228,232,.7)', edge + i * 14, corner - 6, 7, 34)
-      }
-    }
-  }
-  return { map: texture(sheet.color, true), bump: texture(sheet.height, false) }
 }
 
 function texture(p: Pen, color: boolean): THREE.CanvasTexture {
@@ -197,44 +189,144 @@ function texture(p: Pen, color: boolean): THREE.CanvasTexture {
   return made
 }
 
+/** Turns painted heights into a normal map, and darkens the colour where the surface is low. */
+function relief(sheet: Sheet, strength: number): THREE.CanvasTexture {
+  const height = sheet.height.getImageData(0, 0, PX, PX).data
+  const color = sheet.color.getImageData(0, 0, PX, PX)
+  const out = sheet.height.createImageData(PX, PX)
+  const at = (x: number, y: number) => height[(((y + PX) % PX) * PX + ((x + PX) % PX)) * 4] / 255
+  for (let y = 0; y < PX; y++) {
+    for (let x = 0; x < PX; x++) {
+      const i = (y * PX + x) * 4
+      const nx = (at(x - 1, y) - at(x + 1, y)) * strength
+      const ny = (at(x, y + 1) - at(x, y - 1)) * strength
+      const length = Math.hypot(nx, ny, 1)
+      out.data[i] = (nx / length * 0.5 + 0.5) * 255
+      out.data[i + 1] = (ny / length * 0.5 + 0.5) * 255
+      out.data[i + 2] = (1 / length * 0.5 + 0.5) * 255
+      out.data[i + 3] = 255
+      const crevice = 0.6 + 0.4 * Math.min(1, height[i] / 150)
+      for (let c = 0; c < 3; c++) color.data[i + c] *= crevice
+    }
+  }
+  sheet.color.putImageData(color, 0, 0)
+  sheet.height.putImageData(out, 0, 0)
+  return texture(sheet.height, false)
+}
+
+/** Glass, frames, blinds and curtains that sit behind a real opening in the wall. */
+function glazing(sheet: Sheet): void {
+  fill(sheet.color, '#15171a')
+  fill(sheet.height, '#444')
+  const cell = PX / 4
+  for (let row = 0; row < 4; row++) {
+    for (let column = 0; column < 4; column++) {
+      const x = column * cell + cell * 0.25
+      const y = row * cell + cell * 0.18
+      const w = cell * 0.5
+      const h = cell * 0.64
+      const pane = sheet.color.createLinearGradient(x, y, x + w, y + h)
+      const k = between(0.7, 1.4)
+      pane.addColorStop(0, rgb(66, 80, 98, k))
+      pane.addColorStop(0.5, rgb(16, 21, 28, k))
+      pane.addColorStop(1, rgb(40, 50, 62, k))
+      sheet.color.fillStyle = pane
+      sheet.color.fillRect(x, y, w, h)
+      fill(sheet.glow, '#ffb765', x, y, w, h)
+      const dressing = Math.random()
+      if (dressing > 0.6) {
+        const drop = h * between(0.15, 0.6)
+        fill(sheet.color, '#8b8474', x, y, w, drop)
+        for (let slat = 0; slat < drop; slat += 7) fill(sheet.color, 'rgba(0,0,0,.35)', x, y + slat, w, 2)
+        fill(sheet.glow, 'rgba(60,30,8,.55)', x, y, w, drop)
+      } else if (dressing > 0.3) {
+        for (const side of [x, x + w * 0.74]) {
+          fill(sheet.color, '#6d5a52', side, y, w * 0.26, h)
+          fill(sheet.glow, 'rgba(70,28,12,.6)', side, y, w * 0.26, h)
+        }
+      }
+      for (const [fx, fy, fw, fh] of [[x, y, w, 9], [x, y + h - 9, w, 9], [x, y, 9, h], [x + w - 9, y, 9, h], [x, y + h / 2 - 6, w, 12], [x + w / 2 - 3, y, 6, h]]) {
+        fill(sheet.color, '#a19b8d', fx, fy, fw, fh)
+        fill(sheet.height, '#fff', fx, fy, fw, fh)
+        fill(sheet.glow, '#000', fx, fy, fw, fh)
+      }
+    }
+  }
+}
+
 type Finish = { roughness: number; metalness?: number; bump?: number; glow?: number; cells?: [number, number]; lit?: number }
 
 /**
- * Instance colour carries the fog of war. three.js already applies it to reflected light; this also
- * applies it to glowing windows, and picks which windows glow so that no two buildings match.
+ * One small picture of the whole map, a pixel per tile: red is light (the fog of war), green marks tiles
+ * the selected squad can reach. Every material reads it by world position, so light flows smoothly
+ * across buildings and streets instead of stopping at tile edges.
  */
-function followFog(material: THREE.MeshStandardMaterial, cells: [number, number], lit: number): void {
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vPlace; varying vec2 vCell;')
-      .replace('#include <uv_vertex>', `#include <uv_vertex>
-        vCell = uv * vec2(${cells[0].toFixed(1)}, ${cells[1].toFixed(1)});
-        #ifdef USE_INSTANCING
-          vPlace = instanceMatrix[3].xz;
-        #else
-          vPlace = vec2(0.0);
-        #endif`)
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vPlace; varying vec2 vCell;')
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float pick = fract(sin(dot(floor(vCell) + vPlace * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
-        totalEmissiveRadiance *= step(pick, ${lit.toFixed(3)}) * (0.45 + pick / ${lit.toFixed(3)} * 0.55);
-        #ifdef USE_INSTANCING_COLOR
-          totalEmissiveRadiance *= vColor.rgb;
-        #endif`)
+export class TileMap {
+  readonly data = new Uint8Array(TILES * 4)
+  readonly texture = new THREE.DataTexture(this.data, SIZE, SIZE)
+  readonly showReach = { value: 0 }
+
+  constructor() {
+    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter
+    this.texture.needsUpdate = true
   }
-  material.customProgramCacheKey = () => `${cells}|${lit}`
+
+  apply(material: THREE.MeshStandardMaterial, glow?: { cells: [number, number]; lit: number }): void {
+    material.onBeforeCompile = shader => {
+      shader.uniforms.tileMap = { value: this.texture }
+      shader.uniforms.showReach = this.showReach
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWorldAt; varying vec2 vPlace; varying vec2 vCell;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          vec4 worldAt = vec4(transformed, 1.0);
+          vPlace = vec2(0.0);
+          #ifdef USE_INSTANCING
+            worldAt = instanceMatrix * worldAt;
+            vPlace = instanceMatrix[3].xz;
+          #endif
+          vWorldAt = (modelMatrix * worldAt).xyz;
+          vCell = uv * vec2(${(glow?.cells[0] ?? 1).toFixed(1)}, ${(glow?.cells[1] ?? 1).toFixed(1)});`)
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vWorldAt; varying vec2 vPlace; varying vec2 vCell;
+          uniform sampler2D tileMap; uniform float showReach;
+          float reachAt(ivec2 tile) { return step(0.5, texelFetch(tileMap, clamp(tile, ivec2(0), ivec2(${SIZE - 1})), 0).g); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 onMap = vWorldAt.xz + ${(SIZE / 2).toFixed(1)};
+          float tileLight = texture2D(tileMap, onMap / ${SIZE.toFixed(1)}).r;
+          diffuseColor.rgb *= tileLight;`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          ${glow ? `float pick = fract(sin(dot(floor(vCell) + vPlace * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
+          totalEmissiveRadiance *= step(pick, ${glow.lit.toFixed(3)}) * (0.45 + pick / ${glow.lit.toFixed(3)} * 0.55);` : ''}
+          totalEmissiveRadiance *= tileLight * tileLight;
+          if (showReach > 0.5 && vWorldAt.y < 0.045 && vWorldAt.y > -0.06) {
+            ivec2 tile = ivec2(floor(onMap));
+            vec2 inside = fract(onMap);
+            float here = reachAt(tile);
+            // A bright line around the whole reachable area, and faint dashes between its tiles.
+            float rim = 0.0;
+            rim = max(rim, step(inside.x, 0.028) * abs(here - reachAt(tile - ivec2(1, 0))));
+            rim = max(rim, step(0.972, inside.x) * abs(here - reachAt(tile + ivec2(1, 0))));
+            rim = max(rim, step(inside.y, 0.028) * abs(here - reachAt(tile - ivec2(0, 1))));
+            rim = max(rim, step(0.972, inside.y) * abs(here - reachAt(tile + ivec2(0, 1))));
+            vec2 edge = min(inside, 1.0 - inside);
+            float dash = step(edge.x, 0.011) * step(0.5, fract(onMap.y * 8.0)) + step(edge.y, 0.011) * step(0.5, fract(onMap.x * 8.0));
+            totalEmissiveRadiance += vec3(0.95, 0.93, 0.88) * (rim * 1.6 + here * min(dash, 1.0) * 0.13) + here * vec3(0.03, 0.029, 0.026);
+          }`)
+    }
+    material.customProgramCacheKey = () => JSON.stringify(glow ?? null)
+  }
 }
 
-function surface(draw: (sheet: Sheet) => void, finish: Finish): THREE.MeshStandardMaterial {
+function finished(tiles: TileMap, draw: (sheet: Sheet) => void, finish: Finish): THREE.MeshStandardMaterial {
   const sheet = { color: pen(), height: pen(), glow: pen() }
   fill(sheet.glow, '#000')
   draw(sheet)
+  const normalMap = relief(sheet, (finish.bump ?? 1) * 2)
   const glows = finish.glow !== undefined
   const material = new THREE.MeshStandardMaterial({
     map: texture(sheet.color, true),
-    bumpMap: texture(sheet.height, false),
-    bumpScale: finish.bump ?? 1,
+    normalMap,
     roughness: finish.roughness,
     metalness: finish.metalness ?? 0,
   })
@@ -242,27 +334,32 @@ function surface(draw: (sheet: Sheet) => void, finish: Finish): THREE.MeshStanda
     material.emissiveMap = texture(sheet.glow, true)
     material.emissive.set(0xffffff)
     material.emissiveIntensity = finish.glow!
-    followFog(material, finish.cells ?? [4, 4], finish.lit ?? 0.1)
   }
+  tiles.apply(material, glows ? { cells: finish.cells ?? [4, 4], lit: finish.lit ?? 0.1 } : undefined)
   return material
 }
 
-export function createMaterials(): Record<Surface, THREE.MeshStandardMaterial> {
+export function createMaterials(tiles: TileMap): Record<Surface, THREE.MeshStandardMaterial> {
+  const surface = (draw: (sheet: Sheet) => void, finish: Finish) => finished(tiles, draw, finish)
   const glow = new THREE.MeshStandardMaterial({ color: 0x332211, emissive: 0xffc27a, emissiveIntensity: 2.4 })
-  followFog(glow, [1, 1], 1)
+  tiles.apply(glow)
   return {
-    brick: surface(s => { masonry(s, [134, 74, 58], 64, 24, '#77695f'); weather(s.color, 90, 0.3); windows(s, '#a39a8a') }, { roughness: 0.92, bump: 3, glow: 1.9 }),
-    brownstone: surface(s => { masonry(s, [112, 82, 66], 24, 10, '#4d3b31'); weather(s.color, 90, 0.3); windows(s, '#8a6d5a') }, { roughness: 0.9, bump: 3, glow: 1.9 }),
-    limestone: surface(s => { masonry(s, [160, 152, 136], 20, 8, '#857d70'); weather(s.color, 120, 0.32); windows(s, '#c1b9a8') }, { roughness: 0.85, bump: 3, glow: 1.7, lit: 0.07 }),
-    glass: surface(curtainWall, { roughness: 0.18, metalness: 0.55, bump: 2, glow: 1.3, cells: [8, 4], lit: 0.05 }),
+    brick: surface(s => { masonry(s, [134, 74, 58], 64, 24, '#77695f'); weather(s.color, 90, 0.35) }, { roughness: 0.92, bump: 2 }),
+    brownstone: surface(s => { masonry(s, [112, 82, 66], 24, 10, '#4d3b31'); weather(s.color, 90, 0.35) }, { roughness: 0.9, bump: 2 }),
+    limestone: surface(s => { masonry(s, [160, 152, 136], 20, 8, '#857d70'); weather(s.color, 120, 0.4) }, { roughness: 0.85, bump: 2 }),
+    glazing: surface(glazing, { roughness: 0.22, metalness: 0.25, bump: 2, glow: 1.9, lit: 0.09 }),
+    farWall: surface(s => { masonry(s, [134, 118, 106], 32, 12, '#6a6058'); weather(s.color, 90, 0.35); windows(s, '#a39a8a') }, { roughness: 0.92, bump: 3 }),
+    glass: surface(curtainWall, { roughness: 0.3, metalness: 0.05, bump: 2, glow: 1.3, cells: [8, 4], lit: 0.05 }),
     trim: surface(s => { noise(s, [150, 142, 128], 0.18, 5); weather(s.color, 80, 0.35) }, { roughness: 0.85 }),
     snow: surface(snowfield, { roughness: 0.95, bump: 3 }),
     metal: surface(s => { noise(s, [58, 60, 63], 0.3, 5); weather(s.color, 60, 0.3) }, { roughness: 0.55, metalness: 0.6 }),
     wood: surface(planks, { roughness: 0.9, bump: 2 }),
-    concrete: surface(s => { noise(s, [122, 122, 124], 0.14, 4); for (let i = 0; i < 4; i++) { fill(s.color, '#555', 0, i * 256, PX, 5); fill(s.color, '#555', i * 256, 0, 5, PX) } weather(s.color, 60, 0.25, true) }, { roughness: 0.95 }),
+    concrete: surface(s => { noise(s, [122, 122, 124], 0.14, 4); for (let i = 0; i < 4; i++) { fill(s.color, '#555', 0, i * 256, PX, 5); fill(s.color, '#555', i * 256, 0, 5, PX) } weather(s.color, 160, 0.5, true) }, { roughness: 0.95 }),
     asphalt: surface(s => { noise(s, [58, 61, 67], 0.3, 4); weather(s.color, 60, 0.35, true) }, { roughness: 0.85 }),
     bark: surface(s => { noise(s, [70, 58, 48], 0.4, 7) }, { roughness: 1, bump: 2 }),
     storefront: surface(storefront, { roughness: 0.35, bump: 2, glow: 1, cells: [4, 1], lit: 0.45 }),
+    cab: surface(s => { noise(s, [196, 142, 38], 0.08, 3) }, { roughness: 0.4, metalness: 0.2 }),
+    street: surface(street, { roughness: 0.75, bump: 1 }),
     paint: surface(s => { noise(s, [84, 92, 104], 0.08, 3) }, { roughness: 0.4, metalness: 0.4 }),
     glow,
   }

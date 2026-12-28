@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { tileX, tileZ } from './city'
-import { OUT_OF_REACH, TILES, type View } from './sim'
+import type { Layout } from './layout'
+import type { View } from './sim'
 
 const RED = new THREE.MeshBasicMaterial({ color: 0xff0818 })
 const cloth = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.95 })
@@ -16,6 +17,8 @@ const BONE_MARK = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: fals
 const RED_MARK = new THREE.MeshBasicMaterial({ color: 0xff0818, depthTest: false, transparent: true })
 
 const MARKER_HEIGHT = 0.26
+const GROUND = 0.012
+const WALK_SPEED = 1.7
 
 function part(geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material)
@@ -55,20 +58,20 @@ function soldier(friendly: boolean, stride: number): THREE.Group {
 /** Four soldiers in loose file on the street at the front edge of their tile. */
 function squad(friendly: boolean): THREE.Group {
   const group = new THREE.Group()
-  for (const [x, z, turn] of [[-0.15, 0.47, 0.5], [-0.04, 0.5, 1.1], [0.07, 0.465, 1.6], [0.18, 0.495, 0.9]]) {
+  for (const [x, z, turn] of [[-0.05, 0.035, 0.3], [0.045, 0.05, 0.1], [-0.035, -0.05, -0.2], [0.055, -0.035, 0.2]]) {
     const trooper = soldier(friendly, 0.012)
     trooper.position.set(x, 0, z)
     trooper.rotation.y = turn
     group.add(trooper)
   }
   // The marker ignores depth so a squad is never lost behind a tower.
-  const marker = part(new THREE.ConeGeometry(0.045, 0.075, 4).rotateX(Math.PI), friendly ? BONE_MARK : RED_MARK, 0, MARKER_HEIGHT, 0.48)
+  const marker = part(new THREE.ConeGeometry(0.045, 0.075, 4).rotateX(Math.PI), friendly ? BONE_MARK : RED_MARK, 0, MARKER_HEIGHT, 0)
   marker.renderOrder = 2
   marker.castShadow = false
   group.add(marker)
   if (friendly) {
     const lamp = new THREE.PointLight(0xffc88a, 0.35, 2.2, 1.6)
-    lamp.position.set(0, 0.28, 0.6)
+    lamp.position.set(0, 0.24, 0.05)
     group.add(lamp)
   }
   return group
@@ -84,7 +87,7 @@ function tent(x: number, z: number, turn: number): THREE.Group {
     group.add(drift)
   }
   group.add(part(new THREE.BoxGeometry(0.05, 0.075, 0.004), STEEL, 0, 0.038, 0.132))
-  group.position.set(x, 0.012, z)
+  group.position.set(x, 0.022, z)
   group.rotation.y = turn
   return group
 }
@@ -92,33 +95,32 @@ function tent(x: number, z: number, turn: number): THREE.Group {
 /** A field camp: sandbag wall, tents, generator, crates and a radio mast with a red beacon. */
 function camp(friendly: boolean): THREE.Group {
   const group = new THREE.Group()
-  group.add(part(new THREE.BoxGeometry(0.92, 0.012, 0.92), SNOW, 0, 0.006, 0))
+  group.add(part(new THREE.CylinderGeometry(0.44, 0.47, 0.03, 24).scale(1.06, 1, 0.98), SNOW, 0, 0.007, 0))
   const bag = new THREE.CapsuleGeometry(0.014, 0.034, 3, 7).rotateZ(Math.PI / 2)
   const bags = new THREE.InstancedMesh(bag, SAND, 200)
   bags.castShadow = bags.receiveShadow = true
   const pose = new THREE.Object3D()
   let count = 0
   for (let row = 0; row < 3; row++) {
-    for (let i = 0; i < 14; i++) {
-      const along = -0.41 + i * 0.062 + (row % 2) * 0.03
-      for (const [x, z, turn] of [[along, 0.42, 0], [along, -0.42, 0], [0.42, along, Math.PI / 2], [-0.42, along, Math.PI / 2]]) {
-        if (z === 0.42 && Math.abs(x) < 0.08) continue
-        pose.position.set(x, 0.024 + row * 0.023, z)
-        pose.rotation.y = turn + Math.sin(i * 7 + row) * 0.08
-        pose.updateMatrix()
-        bags.setMatrixAt(count++, pose.matrix)
-      }
+    for (let i = 0; i < 40; i++) {
+      const turn = ((i + (row % 2) / 2) / 40) * Math.PI * 2
+      if (Math.abs(turn - Math.PI / 2) < 0.2) continue
+      const radius = 0.415 + Math.sin(turn * 3 + 1) * 0.018
+      pose.position.set(Math.cos(turn) * radius * 1.06, 0.034 + row * 0.023, Math.sin(turn) * radius)
+      pose.rotation.y = Math.PI / 2 - turn + Math.sin(i * 7 + row) * 0.08
+      pose.updateMatrix()
+      bags.setMatrixAt(count++, pose.matrix)
     }
   }
   bags.count = count
-  group.add(bags, tent(-0.22, -0.18, 0.1), tent(0.06, -0.2, -0.05), tent(-0.24, 0.19, 1.45))
-  group.add(part(new THREE.BoxGeometry(0.12, 0.06, 0.07), STEEL, 0.28, 0.045, 0.2))
-  group.add(part(new THREE.CylinderGeometry(0.006, 0.006, 0.05, 8), STEEL, 0.32, 0.09, 0.2))
-  for (const [x, y, z] of [[0.1, 0.035, 0.24], [0.155, 0.035, 0.22], [0.125, 0.08, 0.23]]) group.add(part(new THREE.BoxGeometry(0.046, 0.044, 0.046), SAND, x, y, z))
+  group.add(bags, tent(-0.17, -0.16, 0.25), tent(0.06, -0.2, -0.12), tent(-0.24, 0.12, 1.2))
+  group.add(part(new THREE.BoxGeometry(0.12, 0.06, 0.07), STEEL, 0.27, 0.052, 0.08))
+  group.add(part(new THREE.CylinderGeometry(0.006, 0.006, 0.05, 8), STEEL, 0.31, 0.1, 0.08))
+  for (const [x, y, z] of [[0.2, 0.044, 0.22], [0.255, 0.044, 0.2], [0.225, 0.088, 0.21]]) group.add(part(new THREE.BoxGeometry(0.046, 0.044, 0.046), SAND, x, y, z))
   // Lattice mast.
-  for (const [x, z] of [[-0.02, -0.02], [0.02, -0.02], [0, 0.022]]) group.add(part(new THREE.CylinderGeometry(0.0025, 0.004, 0.95, 5), STEEL, 0.3 + x, 0.48, -0.26 + z))
-  for (let y = 0.08; y < 0.94; y += 0.07) group.add(part(new THREE.TorusGeometry(0.022, 0.0018, 4, 3), STEEL, 0.3, y, -0.26).rotateX(Math.PI / 2))
-  group.add(part(new THREE.SphereGeometry(0.015, 10, 8), RED, 0.3, 0.97, -0.26))
+  for (const [x, z] of [[-0.02, -0.02], [0.02, -0.02], [0, 0.022]]) group.add(part(new THREE.CylinderGeometry(0.0025, 0.004, 0.95, 5), STEEL, 0.27 + x, 0.48, -0.19 + z))
+  for (let y = 0.08; y < 0.94; y += 0.07) group.add(part(new THREE.TorusGeometry(0.022, 0.0018, 4, 3), STEEL, 0.27, y, -0.19).rotateX(Math.PI / 2))
+  group.add(part(new THREE.SphereGeometry(0.015, 10, 8), RED, 0.27, 0.97, -0.19))
   if (friendly) {
     const fire = new THREE.PointLight(0xffb066, 0.7, 4, 1.5)
     fire.position.set(0, 0.35, 0.05)
@@ -131,27 +133,20 @@ function camp(friendly: boolean): THREE.Group {
 export class Pieces {
   readonly group = new THREE.Group()
   private readonly squads = new Map<number, THREE.Group>()
+  private readonly stands = new Map<number, number>()
   private readonly camps = new Map<number, THREE.Group>()
-  private readonly goals = new Map<number, THREE.Vector3>()
-  private readonly reach = new THREE.InstancedMesh(
-    new THREE.RingGeometry(0.655, 0.685, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }), TILES)
-
-  constructor() {
-    this.reach.count = 0
-    this.reach.frustumCulled = false
-    this.group.add(this.reach)
-  }
+  /** Remaining walk of each squad, as points on the ground. */
+  private readonly walks = new Map<number, THREE.Vector3[]>()
 
   reset(): void {
     for (const model of [...this.squads.values(), ...this.camps.values()]) this.group.remove(model)
     this.squads.clear()
     this.camps.clear()
-    this.goals.clear()
-    this.mark(null, -1)
+    this.walks.clear()
+    this.stands.clear()
   }
 
-  show(view: View): void {
+  show(view: View, layout: Layout): void {
     for (const [id, model] of this.squads) {
       if (!view.units.some(u => u.id === id)) {
         this.group.remove(model)
@@ -159,16 +154,20 @@ export class Pieces {
       }
     }
     for (const unit of view.units) {
-      // Inside a camp the squad stands behind the sandbags instead of out on the street.
+      // Inside a camp the squad gathers at the gate instead of out on the street.
       const inCamp = view.bases.some(b => b.tile === unit.tile)
-      const goal = new THREE.Vector3(tileX(unit.tile), 0, tileZ(unit.tile) - (inCamp ? 0.14 : 0))
-      this.goals.set(unit.id, goal)
-      if (!this.squads.has(unit.id)) {
-        const model = squad(unit.owner === 0)
-        model.position.copy(goal)
-        this.squads.set(unit.id, model)
-        this.group.add(model)
+      const [x, z] = inCamp ? [tileX(unit.tile), tileZ(unit.tile) + 0.26] : layout.spot(unit.tile)
+      const model = this.squads.get(unit.id)
+      if (!model) {
+        const added = squad(unit.owner === 0)
+        added.position.set(x, GROUND, z)
+        this.squads.set(unit.id, added)
+        this.group.add(added)
+      } else if (this.stands.get(unit.id) !== unit.tile) {
+        const steps = layout.path([model.position.x, model.position.z], [x, z])
+        this.walks.set(unit.id, steps.map(([px, pz]) => new THREE.Vector3(px, GROUND, pz)))
       }
+      this.stands.set(unit.id, unit.tile)
     }
     for (const base of view.bases) {
       if (this.camps.has(base.owner)) continue
@@ -182,24 +181,34 @@ export class Pieces {
   /** Where a squad's marker floats, for picking it on screen. */
   markerOf(unit: number): THREE.Vector3 | null {
     const model = this.squads.get(unit)
-    return model ? model.position.clone().add(new THREE.Vector3(0, MARKER_HEIGHT, 0.48)) : null
-  }
-
-  /** Marks where the selected squad can go. */
-  mark(costs: Uint8Array | null, standing: number): void {
-    const pose = new THREE.Object3D()
-    let count = 0
-    costs?.forEach((cost, tile) => {
-      if (cost === OUT_OF_REACH || tile === standing) return
-      pose.position.set(tileX(tile), 0.035, tileZ(tile))
-      pose.updateMatrix()
-      this.reach.setMatrixAt(count++, pose.matrix)
-    })
-    this.reach.count = count
-    this.reach.instanceMatrix.needsUpdate = true
+    return model ? model.position.clone().add(new THREE.Vector3(0, MARKER_HEIGHT, 0)) : null
   }
 
   update(seconds: number): void {
-    for (const [id, model] of this.squads) model.position.lerp(this.goals.get(id)!, 1 - Math.exp(-seconds * 6))
+    for (const [id, steps] of this.walks) {
+      const model = this.squads.get(id)
+      if (!model) {
+        this.walks.delete(id)
+        continue
+      }
+      // Longer walks go faster, so no move keeps the player waiting.
+      let left = seconds * WALK_SPEED * Math.max(1, steps.length / 14)
+      while (steps.length && left > 0) {
+        const way = steps[0].clone().sub(model.position)
+        const far = way.length()
+        if (far > 0.001) {
+          const turn = Math.atan2(way.x, way.z) - model.rotation.y
+          model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, seconds * 10)
+        }
+        if (far <= left) {
+          model.position.copy(steps.shift()!)
+          left -= far
+        } else {
+          model.position.addScaledVector(way, left / far)
+          left = 0
+        }
+      }
+      if (!steps.length) this.walks.delete(id)
+    }
   }
 }

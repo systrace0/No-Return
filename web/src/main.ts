@@ -18,8 +18,8 @@ const dither = new DitherPass(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0x04060a)
 scene.fog = new THREE.Fog(0x04060a, 22, 60)
-scene.add(new THREE.HemisphereLight(0x8fa9d6, 0x2c2a30, 0.7))
-const moon = new THREE.DirectionalLight(0xb4caff, 1.35)
+scene.add(new THREE.HemisphereLight(0x8fa9d6, 0x2c2a30, 0.9))
+const moon = new THREE.DirectionalLight(0xb4caff, 1.75)
 moon.castShadow = true
 moon.shadow.mapSize.set(4096, 4096)
 moon.shadow.bias = -0.0006
@@ -65,9 +65,9 @@ function lookAt(x: number, z: number): void {
 function refresh(): void {
   view = sim.view()
   city.show(view)
-  pieces.show(view)
+  pieces.show(view, city.layout)
   const unit = view.units.find(u => u.id === selected)
-  pieces.mark(unit ? sim.reach(unit.id) : null, unit?.tile ?? -1)
+  city.showReach(unit ? sim.reach(unit.id) : null)
   el('round').textContent = String(view.round)
   const moves = view.units.find(u => u.owner === 0)?.moves ?? 0
   el('squad-text').innerHTML = unit

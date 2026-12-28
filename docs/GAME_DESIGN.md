@@ -27,7 +27,10 @@ warm, and strike before someone finds your base.
 - 40 x 40 tiles. Water splits the boroughs and five bridges join them **(built)**. Bridges are the natural
   choke points.
 - A squad has 4 movement points. Streets and bridges cost 1, towers and parks 2 **(built)**. This keeps
-  turns short-ranged while the 3D soldiers walk freely inside their tile.
+  turns short-ranged while the 3D soldiers walk along real streets **(built)**.
+- Tiles are a movement rule, not a look. The city is one connected place: each borough has its own street
+  grid, blocks and shores ignore tile edges, and tiles appear only as the outline of where a squad can go
+  **(built)**.
 - Unseen city is a faint outline. Explored city stays dim. Only tiles near your squads and base are
   live, and only there do you see enemies **(built)**.
 - **Footprints:** squads leave tracks in the snow for 2 rounds. Tracks show direction, not strength.

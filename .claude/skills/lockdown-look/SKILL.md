@@ -12,6 +12,10 @@ overlay and never an excuse for blocky or untextured models.
   colours are `#0b0b0c`, ash, bone `#ece7d9` and one red `#f54052`.
 - **Red** means "act here" or "danger". Enemies, live values and the camera outline use it. Decoration does not.
 - **Light is information.** Tile brightness comes from fog of war. Never light a tile the player cannot see.
+- **No visible tiles.** Streets, blocks, shores and parks run across tile edges. Tiles show only as the reach
+  outline of a selected squad. Never place one object per tile in a regular pattern.
+- **Depth is geometry.** Windows sit behind real piers and sills, roofs carry uneven snow. Do not paint relief
+  onto a flat wall except in the unseen city.
 - **Buildings** come from real New York types (`web/src/buildings.ts`): stoops, cornices, fire escapes, water tanks,
   setbacks. Every surface uses a textured material from `web/src/materials.ts` at world scale, with snow where it
   would settle. Only unseen city stays a plain outline, because detail there would leak information.

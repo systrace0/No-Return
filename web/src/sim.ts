@@ -8,7 +8,7 @@ export const OUT_OF_REACH = 255
 
 export type Unit = { id: number; owner: number; tile: number; moves: number }
 export type Base = { owner: number; tile: number }
-export type View = { round: number; kinds: Uint8Array; fog: Uint8Array; units: Unit[]; bases: Base[] }
+export type View = { round: number; kinds: Uint8Array; boroughs: Uint8Array; fog: Uint8Array; units: Unit[]; bases: Base[] }
 
 type Exports = {
   memory: WebAssembly.Memory
@@ -52,16 +52,18 @@ export class Sim {
     if (!this.wasm.sim_tiles(this.game, this.buffer, BUFFER)) throw new Error('The simulation lost the match.')
     const raw = this.bytes(TILES * 2)
     const kinds = new Uint8Array(TILES)
+    const boroughs = new Uint8Array(TILES)
     const fog = new Uint8Array(TILES)
     for (let t = 0; t < TILES; t++) {
       kinds[t] = raw[t * 2] & 15
+      boroughs[t] = raw[t * 2] >> 4
       fog[t] = raw[t * 2 + 1]
     }
     const units = this.records(this.wasm.sim_units(this.game, this.buffer, BUFFER), 4)
       .map(([id, owner, tile, moves]) => ({ id, owner, tile, moves }))
     const bases = this.records(this.wasm.sim_bases(this.game, this.buffer, BUFFER), 2)
       .map(([owner, tile]) => ({ owner, tile }))
-    return { round: this.wasm.sim_round(this.game), kinds, fog, units, bases }
+    return { round: this.wasm.sim_round(this.game), kinds, boroughs, fog, units, bases }
   }
 
   /** Movement cost to every tile, or null if the unit is not the player's. */

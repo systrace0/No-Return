@@ -6,10 +6,14 @@ const INK = ['#0b0b0c', '#1f1f1f', '#4a4945', '#a9a598']
 export class Minimap {
   private readonly pen: CanvasRenderingContext2D
   private readonly step: number
+  private readonly small: CanvasRenderingContext2D
 
   constructor(private readonly canvas: HTMLCanvasElement, onMove: (x: number, z: number) => void) {
     this.pen = canvas.getContext('2d')!
     this.step = canvas.width / SIZE
+    const small = document.createElement('canvas')
+    small.width = small.height = SIZE
+    this.small = small.getContext('2d')!
     const go = (event: PointerEvent) => {
       const box = canvas.getBoundingClientRect()
       onMove(((event.clientX - box.left) / box.width - 0.5) * SIZE, ((event.clientY - box.top) / box.height - 0.5) * SIZE)
@@ -28,12 +32,17 @@ export class Minimap {
     const { pen, step } = this
     pen.fillStyle = INK[0]
     pen.fillRect(0, 0, this.canvas.width, this.canvas.height)
+    this.small.clearRect(0, 0, SIZE, SIZE)
     view.kinds.forEach((kind, tile) => {
       if (kind === Kind.Water) return
       const fog = view.fog[tile]
-      pen.fillStyle = fog === Fog.Visible ? INK[3] : fog === Fog.Explored ? INK[2] : INK[1]
-      pen.fillRect((tile % SIZE) * step, Math.floor(tile / SIZE) * step, step - 1, step - 1)
+      this.small.fillStyle = fog === Fog.Visible ? INK[3] : fog === Fog.Explored ? INK[2] : INK[1]
+      this.small.fillRect(tile % SIZE, Math.floor(tile / SIZE), 1, 1)
     })
+    // One pixel per tile, enlarged softly so shores and fog read as shapes instead of squares.
+    pen.imageSmoothingEnabled = true
+    pen.imageSmoothingQuality = 'high'
+    pen.drawImage(this.small.canvas, 0, 0, this.canvas.width, this.canvas.height)
     for (const { owner, tile } of [...view.bases, ...view.units]) {
       pen.fillStyle = owner === 0 ? '#fff' : '#f54052'
       pen.fillRect((tile % SIZE) * step - 1, Math.floor(tile / SIZE) * step - 1, step + 1, step + 1)
