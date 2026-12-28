@@ -1,4 +1,4 @@
-# Lockdown NYC (working title)
+# No Return
 
 A turn-based strategy game in the browser. New York is sealed off in a winter blackout, and up to
 five sides fight over it from hidden bases. The rules are written in [Blood](https://blood-lang.org)

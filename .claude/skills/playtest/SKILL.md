@@ -1,6 +1,6 @@
 ---
 name: playtest
-description: How to playtest Lockdown NYC in a real browser and report what is broken or not fun. Use after a gameplay or interface change.
+description: How to playtest No Return in a real browser and report what is broken or not fun. Use after a gameplay or interface change.
 ---
 
 # Playtest
