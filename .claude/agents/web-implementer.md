@@ -2,7 +2,7 @@
 name: web-implementer
 description: Implements three.js rendering, camera, input, HUD and menus in TypeScript. Use for any change under web/.
 skills:
-  - lockdown-look
+  - no-return-look
 ---
 
 You write the client in `web/`. Edit nothing outside it: `sim-implementer` may be working in `sim/` at the

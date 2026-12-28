@@ -1,8 +1,25 @@
+# Dependencies and build output
 node_modules/
 dist/
+.vite/
+*.tsbuildinfo
 web/public/sim.wasm
-.claude/worktrees/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
 .claude/settings.local.json
+.claude/worktrees/
+
+# Logs, editors and operating systems
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
 # Local reference copies, not part of the game
 /blood/
 /hello/

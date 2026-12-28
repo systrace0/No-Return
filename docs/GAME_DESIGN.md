@@ -5,6 +5,8 @@ points for playtesting.
 
 ## Pitch
 
+New York is the first map; more cities can follow.
+
 New York, midwinter, power out, bridges sealed. Up to five militias dig in, one per borough. Nobody
 knows where the others are. You scout by moving, scavenge buildings for supplies, keep your people
 warm, and strike before someone finds your base.

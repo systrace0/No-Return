@@ -1,6 +1,6 @@
 ---
-name: lockdown-look
-description: Visual rules for Lockdown NYC. Use before adding or changing any 3D model, effect, HUD element, menu, label or colour in web/.
+name: no-return-look
+description: Visual rules for No Return. Use before adding or changing any 3D model, effect, HUD element, menu, label or colour in web/.
 ---
 
 # The look

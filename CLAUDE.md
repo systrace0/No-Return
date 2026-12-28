@@ -1,4 +1,4 @@
-# Lockdown NYC
+# No Return
 
 Turn-based strategy in the browser. Read `docs/GAME_DESIGN.md` before changing a rule and
 `docs/ROADMAP.md` before starting a milestone.
