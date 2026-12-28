@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lockdown NYC</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <canvas id="city" aria-label="City map"></canvas>
+    <main id="menu">
+      <h1>Lockdown<br />NYC</h1>
+      <p>The bridges are the only way across. Somewhere in the dark, someone else is digging in.</p>
+      <dl>
+        <dt>against:</dt>
+        <dd>
+          <button aria-pressed="true">bots</button>
+          <button disabled title="Planned after the bot game works">players, later</button>
+        </dd>
+        <dt>bots:</dt>
+        <dd id="bots"></dd>
+      </dl>
+      <button id="begin">Enter the city</button>
+    </main>
+    <section id="hud" hidden>
+      <div class="callout" id="status"><span>round: <b id="round">1</b></span><i></i></div>
+      <div class="callout" id="squad"><span id="squad-text"></span><i></i></div>
+      <canvas id="minimap" width="200" height="200" aria-label="Minimap, drag to move the camera"></canvas>
+      <button id="end">End round <kbd>Space</kbd></button>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

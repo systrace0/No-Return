@@ -1,0 +1,10 @@
+/// The whole game simulation: map, fog of war, units, bots. No rendering and no host access,
+/// so the same code runs in the browser, in tests and later on a multiplayer server.
+Package {
+    name: "sim"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["sim_*"] }
+}

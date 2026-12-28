@@ -1,0 +1,21 @@
+{
+  "name": "lockdown-nyc-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "sim": "cd ../sim && blood build sim --target wasm32-unknown-unknown --emit cdylib -o ../web/public/sim.wasm",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run sim && npm run typecheck && vite build"
+  },
+  "dependencies": {
+    "@fontsource/departure-mono": "^6.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

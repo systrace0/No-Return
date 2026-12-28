@@ -1,0 +1,101 @@
+namespace sim
+
+priv fn fog_count(g: Game, player: u64, level: u8) -> u64 {
+    let n: u64 = 0
+    for t in 0..TILES {
+        if g.fog[player * TILES + t] == level { n += 1 }
+    }
+    n
+}
+
+test "the same seed builds the same match" {
+    let a = Game.new(7, 4)
+    let b = Game.new(7, 4)
+    assert a.tiles == b.tiles
+    assert a.bases == b.bases
+}
+
+test "bot count is kept between one and four" {
+    assert Game.new(1, 0).players == 2
+    assert Game.new(1, 4).players == 5
+    assert Game.new(1, 99).players == 5
+}
+
+test "bases start in different boroughs and far apart" {
+    for seed in 0..25 {
+        let g = Game.new(seed, 4)
+        for i in 0..g.players {
+            for j in 0..i {
+                let a: u64 = g.bases[i]
+                let b: u64 = g.bases[j]
+                assert borough(a % W, a / W) != borough(b % W, b / W)
+                assert distance(a, b) >= MIN_BASE_GAP
+            }
+        }
+    }
+}
+
+test "every base can be reached over land and bridges" {
+    let g = Game.new(3, 4)
+    g.units[0] = Unit { id: 0, owner: 0, at: g.bases[0], moves: 200 }
+    let cost = reachable(g, 0)
+    for b in g.bases { assert cost[b] != UNREACHABLE }
+}
+
+test "a new player sees only a small area" {
+    let g = Game.new(5, 2)
+    assert fog_count(g, 0, VISIBLE) > 0
+    assert fog_count(g, 0, VISIBLE) < 50
+    assert fog_count(g, 0, EXPLORED) == 0
+}
+
+test "moving uncovers the city, spends movement and leaves explored ground behind" {
+    let g = Game.new(5, 1)
+    let cost = reachable(g, 0)
+    let target: u64 = g.bases[0]
+    for t in 0..TILES {
+        if cost[t] == 4 { target = t }
+    }
+    let unseen = fog_count(g, 0, UNSEEN)
+    assert move_unit(mut g, 0, 0, target)
+    assert fog_count(g, 0, UNSEEN) < unseen
+    assert g.units[0].at == target
+    assert g.units[0].moves == 0
+}
+
+test "illegal moves change nothing" {
+    let g = Game.new(5, 1)
+    let start: Unit = g.units[0]
+    assert !move_unit(mut g, 0, 0, 0)
+    assert !move_unit(mut g, 0, 0, TILES)
+    assert !move_unit(mut g, 0, 1, g.bases[1])
+    assert !move_unit(mut g, 0, 0, start.at)
+    assert g.units[0] == start
+}
+
+test "hidden tiles never reveal what kind of building they are" {
+    let g = Game.new(9, 1)
+    let out: Vec<u8> = Vec.filled<u8>(TILES * 2, 0)
+    view_tiles(g, 0, mut out)
+    let leaks: u64 = 0
+    for t in 0..TILES {
+        let kind: u8 = out[t * 2] & 15
+        let plain: bool = kind == WATER || kind == BRIDGE || kind == HOMES
+        if out[t * 2 + 1] == UNSEEN && !plain { leaks += 1 }
+    }
+    assert leaks == 0
+}
+
+test "bots explore on their own and the round advances" {
+    let g = Game.new(11, 4)
+    let before = fog_count(g, 1, UNSEEN)
+    for _ in 0..5 { end_turn(mut g) }
+    assert g.round == 6
+    assert fog_count(g, 1, UNSEEN) < before
+}
+
+test "enemy bases stay hidden until they are found" {
+    let g = Game.new(9, 1)
+    assert has_found(g, 0, g.bases[0])
+    assert !has_found(g, 0, g.bases[1])
+}

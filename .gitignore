@@ -1,0 +1,8 @@
+node_modules/
+dist/
+web/public/sim.wasm
+.claude/worktrees/
+.claude/settings.local.json
+# Local reference copies, not part of the game
+/blood/
+/hello/

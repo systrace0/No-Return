@@ -1,0 +1,197 @@
+/// Match state and rules. Everything a player may know leaves through `view_tiles` and
+/// `visible_units`, so the renderer never receives hidden information.
+namespace sim
+
+pub const UNSEEN: u8 = 0
+pub const EXPLORED: u8 = 1
+pub const VISIBLE: u8 = 2
+pub const SQUAD_MOVES: u64 = 4
+pub const MIN_BASE_GAP: u64 = 10
+pub const UNREACHABLE: u8 = 255
+
+@derive(Copy, Eq, Show)
+pub struct Unit {
+    pub id: u64
+    pub owner: u64
+    pub at: u64
+    pub moves: u64
+}
+
+pub struct Game {
+    pub round: u64
+    pub players: u64
+    pub tiles: Vec<u8>
+    /// One fog byte per player per tile.
+    pub fog: Vec<u8>
+    pub bases: Vec<u64>
+    pub units: Vec<Unit>
+}
+
+/// Player 0 is the human. `bots` is clamped to 1..=4: a match always has an opponent.
+pub fn Game.new(seed: u64, bots: u64) -> Game {
+    let rng: u64 = seed
+    let wanted: u64 = if bots < 1 { 1 } else if bots > 4 { 4 } else { bots }
+    let players: u64 = wanted + 1
+    let tiles = build_city(mut rng)
+    let bases = place_bases(mut rng, tiles, players)
+    let units: Vec<Unit> = []
+    for p in 0..players {
+        units.push(Unit { id: p, owner: p, at: bases[p], moves: SQUAD_MOVES })
+    }
+    let fog: Vec<u8> = Vec.filled<u8>(players * TILES, UNSEEN)
+    let g = Game { round: 1, players, tiles, fog, bases, units }
+    for p in 0..players { refresh_fog(mut g, p) }
+    g
+}
+
+/// Every player gets a different random borough, then a random dry tile far from other bases.
+priv fn place_bases(mut rng: u64, tiles: Vec<u8>, players: u64) -> Vec<u64> {
+    let order: Vec<u8> = [1, 2, 3, 4, 5]
+    for i in 0..4 {
+        let j: u64 = i + next_random(mut rng) % (5 - i)
+        let held: u8 = order[i]
+        order[i] = order[j]
+        order[j] = held
+    }
+    let bases: Vec<u64> = []
+    for p in 0..players {
+        let gap: u64 = MIN_BASE_GAP
+        let tries: u64 = 0
+        while bases.len() == p {
+            let t: u64 = next_random(mut rng) % TILES
+            tries += 1
+            // Never spin forever on an unlucky layout: relax the gap little by little.
+            if tries % 4000 == 0 && gap > 0 { gap -= 1 }
+            if borough(t % W, t / W) == order[p] && tiles[t] != PARK && far_enough(bases, t, gap) {
+                bases.push(t)
+            }
+        }
+    }
+    bases
+}
+
+priv fn far_enough(bases: Vec<u64>, t: u64, gap: u64) -> bool {
+    for b in bases {
+        if distance(b, t) < gap { return false }
+    }
+    true
+}
+
+priv fn in_sight(from: u64, to: u64, radius: u64) -> bool {
+    let dx: u64 = if from % W > to % W { from % W - to % W } else { to % W - from % W }
+    let dy: u64 = if from / W > to / W { from / W - to / W } else { to / W - from / W }
+    dx * dx + dy * dy <= radius * radius + 1
+}
+
+priv fn reveal(mut g: Game, player: u64, from: u64, radius: u64) {
+    for t in 0..TILES {
+        if in_sight(from, t, radius) { g.fog[player * TILES + t] = VISIBLE }
+    }
+}
+
+pub fn refresh_fog(mut g: Game, player: u64) {
+    for t in 0..TILES {
+        let i: u64 = player * TILES + t
+        if g.fog[i] == VISIBLE { g.fog[i] = EXPLORED }
+    }
+    let base: u64 = g.bases[player]
+    reveal(mut g, player, base, 3)
+    for i in 0..g.units.len() {
+        let u: Unit = g.units[i]
+        if u.owner == player { reveal(mut g, player, u.at, 2) }
+    }
+}
+
+/// Cheapest movement cost from a unit to every tile it can reach this turn.
+pub fn reachable(g: Game, unit: u64) -> Vec<u8> {
+    let u: Unit = g.units[unit]
+    let cost: Vec<u8> = Vec.filled<u8>(TILES, UNREACHABLE)
+    cost[u.at] = 0
+    for _ in 0..u.moves {
+        for t in 0..TILES {
+            let c: u8 = cost[t]
+            if c != UNREACHABLE {
+                if t % W > 0 { relax(mut cost, g, t - 1, c, u.moves) }
+                if t % W < W - 1 { relax(mut cost, g, t + 1, c, u.moves) }
+                if t >= W { relax(mut cost, g, t - W, c, u.moves) }
+                if t + W < TILES { relax(mut cost, g, t + W, c, u.moves) }
+            }
+        }
+    }
+    cost
+}
+
+priv fn relax(mut cost: Vec<u8>, g: Game, to: u64, from_cost: u8, budget: u64) {
+    let step: u64 = move_cost(g.tiles[to])
+    if step == 0 { return }
+    let total: u64 = from_cost.to_u64() + step
+    if total <= budget && total < cost[to].to_u64() { cost[to] = total.to_u8() }
+}
+
+priv fn occupied(g: Game, tile: u64) -> bool {
+    for u in g.units {
+        if u.at == tile { return true }
+    }
+    false
+}
+
+/// Moves a unit if its owner, range and target all allow it. False leaves the match unchanged.
+pub fn move_unit(mut g: Game, player: u64, unit: u64, to: u64) -> bool {
+    if unit >= g.units.len() || to >= TILES { return false }
+    let u: Unit = g.units[unit]
+    if u.owner != player || occupied(g, to) { return false }
+    let cost = reachable(g, unit)
+    if cost[to] == UNREACHABLE { return false }
+    g.units[unit] = Unit { at: to, moves: u.moves - cost[to].to_u64(), ..u }
+    refresh_fog(mut g, player)
+    true
+}
+
+/// A scout bot: go where the most unseen city would be revealed, using only its own fog.
+priv fn bot_turn(mut g: Game, unit: u64) {
+    let owner: u64 = g.units[unit].owner
+    let cost = reachable(g, unit)
+    let best: u64 = g.units[unit].at
+    let best_score: u64 = 0
+    for t in 0..TILES {
+        if cost[t] != UNREACHABLE && !occupied(g, t) {
+            let score: u64 = cost[t].to_u64()
+            for s in 0..TILES {
+                if g.fog[owner * TILES + s] == UNSEEN && in_sight(t, s, 2) { score += 10 }
+            }
+            if score > best_score {
+                best = t
+                best_score = score
+            }
+        }
+    }
+    let _ = move_unit(mut g, owner, unit, best)
+}
+
+/// Ends the human turn: every bot acts, then a new round starts with fresh movement.
+pub fn end_turn(mut g: Game) {
+    for i in 0..g.units.len() {
+        if g.units[i].owner != 0 { bot_turn(mut g, i) }
+    }
+    for i in 0..g.units.len() {
+        let u: Unit = g.units[i]
+        g.units[i] = Unit { moves: SQUAD_MOVES, ..u }
+    }
+    g.round += 1
+    refresh_fog(mut g, 0)
+}
+
+/// Two bytes per tile: `kind | borough << 4`, then fog. Unseen land only shows its outline.
+pub fn view_tiles(g: Game, player: u64, mut out: [u8]) {
+    for t in 0..TILES {
+        let fog: u8 = g.fog[player * TILES + t]
+        let kind: u8 = g.tiles[t]
+        let known: u8 = if fog != UNSEEN || kind == WATER || kind == BRIDGE { kind } else { HOMES }
+        out[t * 2] = known | (borough(t % W, t / W) << 4)
+        out[t * 2 + 1] = fog
+    }
+}
+
+pub fn can_see(g: Game, player: u64, tile: u64) -> bool { g.fog[player * TILES + tile] == VISIBLE }
+
+pub fn has_found(g: Game, player: u64, tile: u64) -> bool { g.fog[player * TILES + tile] != UNSEEN }

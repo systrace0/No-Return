@@ -1,0 +1,112 @@
+/// The browser boundary. A match lives in Blood behind an opaque handle; JavaScript only ever
+/// asks as player 0 and only gets back what that player may see.
+namespace sim
+
+priv fn push_u32(mut out: Vec<u8>, v: u64) {
+    out.push((v & 255).to_u8())
+    out.push(((v >> 8) & 255).to_u8())
+    out.push(((v >> 16) & 255).to_u8())
+    out.push(((v >> 24) & 255).to_u8())
+}
+
+/// Copies a finished answer into JavaScript's buffer. False if it does not fit.
+priv fn copy_out(from: Vec<u8>, mut out: [u8]) -> bool {
+    if out.len() < from.len() { return false }
+    for i in 0..from.len() { out[i] = from[i] }
+    true
+}
+
+priv fn tile_bytes(g: Game) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled<u8>(TILES * 2, 0)
+    view_tiles(g, 0, mut bytes)
+    bytes
+}
+
+priv fn unit_bytes(g: Game) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for u in g.units {
+        if can_see(g, 0, u.at) {
+            push_u32(mut bytes, u.id)
+            push_u32(mut bytes, u.owner)
+            push_u32(mut bytes, u.at)
+            push_u32(mut bytes, u.moves)
+        }
+    }
+    bytes
+}
+
+priv fn base_bytes(g: Game) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for p in 0..g.players {
+        if has_found(g, 0, g.bases[p]) {
+            push_u32(mut bytes, p)
+            push_u32(mut bytes, g.bases[p])
+        }
+    }
+    bytes
+}
+
+/// Empty unless the unit belongs to the human player.
+priv fn reach_bytes(g: Game, unit: u64) -> Vec<u8> {
+    if unit >= g.units.len() || g.units[unit].owner != 0 { return [] }
+    reachable(g, unit)
+}
+
+@export("sim_new")
+pub fn sim_new(seed: u32, bots: u32) -> u64 {
+    match std.hot.try_box_new<Game>(Game.new(seed.to_u64(), bots.to_u64())) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+@export("sim_free")
+pub fn sim_free(game: u64) -> u32 { if std.hot.try_box_drop<Game>(game) { 1 } else { 0 } }
+
+@export("sim_round")
+pub fn sim_round(game: u64) -> u32 {
+    std.hot.try_with_box<Game, u32>(game, { g => g.round.to_u32() }) ?? 0
+}
+
+/// Writes 3200 bytes (see `view_tiles`). Returns 1, or 0 for a bad handle or a small buffer.
+@export("sim_tiles")
+pub fn sim_tiles(game: u64, mut out: [u8]) -> u32 {
+    let bytes: Vec<u8> = std.hot.try_with_box<Game, Vec<u8>>(game, { g => tile_bytes(g) }) ?? []
+    if bytes.len() > 0 && copy_out(bytes, mut out) { 1 } else { 0 }
+}
+
+/// Writes visible units as four little-endian u32 each: id, owner, tile, moves. Returns the count.
+@export("sim_units")
+pub fn sim_units(game: u64, mut out: [u8]) -> u32 {
+    let bytes: Vec<u8> = std.hot.try_with_box<Game, Vec<u8>>(game, { g => unit_bytes(g) }) ?? []
+    if copy_out(bytes, mut out) { (bytes.len() / 16).to_u32() } else { 0 }
+}
+
+/// Writes every base the player has discovered as two u32 each: owner, tile. Returns the count.
+@export("sim_bases")
+pub fn sim_bases(game: u64, mut out: [u8]) -> u32 {
+    let bytes: Vec<u8> = std.hot.try_with_box<Game, Vec<u8>>(game, { g => base_bytes(g) }) ?? []
+    if copy_out(bytes, mut out) { (bytes.len() / 8).to_u32() } else { 0 }
+}
+
+/// Writes 1600 movement costs for one of the player's own units; 255 is out of reach.
+@export("sim_reach")
+pub fn sim_reach(game: u64, unit: u32, mut out: [u8]) -> u32 {
+    let bytes: Vec<u8> = std.hot.try_with_box<Game, Vec<u8>>(game, { g => reach_bytes(g, unit.to_u64()) }) ?? []
+    if bytes.len() > 0 && copy_out(bytes, mut out) { 1 } else { 0 }
+}
+
+@export("sim_move")
+pub fn sim_move(game: u64, unit: u32, tile: u32) -> u32 {
+    std.hot.try_with_box_mut<Game, u32>(game, { g =>
+        if move_unit(mut g, 0, unit.to_u64(), tile.to_u64()) { 1 } else { 0 }
+    }) ?? 0
+}
+
+@export("sim_end_turn")
+pub fn sim_end_turn(game: u64) -> u32 {
+    std.hot.try_with_box_mut<Game, u32>(game, { g =>
+        end_turn(mut g)
+        g.round.to_u32()
+    }) ?? 0
+}

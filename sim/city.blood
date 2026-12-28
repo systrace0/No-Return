@@ -1,0 +1,84 @@
+/// The city: an abstract New York of five boroughs, split by water and joined by bridges.
+namespace sim
+
+pub const W: u64 = 40
+pub const H: u64 = 40
+pub const TILES: u64 = 1600
+
+pub const WATER: u8 = 0
+pub const HOMES: u8 = 1
+pub const OFFICES: u8 = 2
+pub const TOWER: u8 = 3
+pub const PARK: u8 = 4
+pub const BRIDGE: u8 = 5
+pub const SHOP: u8 = 6
+
+/// Deterministic random numbers (splitmix64): one seed always gives the same match.
+@overflow(wrap)
+pub fn next_random(mut state: u64) -> u64 {
+    state += 0x9e3779b97f4a7c15
+    let a: u64 = (state ^ (state >> 30)) * 0xbf58476d1ce4e5b9
+    let b: u64 = (a ^ (a >> 27)) * 0x94d049bb133111eb
+    b ^ (b >> 31)
+}
+
+/// Borough at a tile: 0 water, 1 Manhattan, 2 Bronx, 3 Queens, 4 Brooklyn, 5 Staten Island.
+pub fn borough(x: u64, y: u64) -> u8 {
+    if y >= 3 && y <= 27 {
+        let lean: u64 = (27 - y) / 8
+        if x >= 10 + lean && x <= 16 + lean { return 1 }
+    }
+    if x >= 22 && x <= 37 && y >= 1 && y <= 8 { return 2 }
+    if x >= 22 && x <= 38 && y >= 12 && y <= 23 { return 3 }
+    if x >= 20 && x <= 36 && y >= 24 && y <= 36 { return 4 }
+    if x >= 2 && x <= 12 && y >= 31 && y <= 38 { return 5 }
+    0
+}
+
+priv fn is_bridge(x: u64, y: u64) -> bool {
+    if y == 6 && x >= 19 && x <= 21 { return true }
+    if y == 15 && x >= 18 && x <= 21 { return true }
+    if y == 25 && x >= 17 && x <= 19 { return true }
+    if x == 30 && y >= 9 && y <= 11 { return true }
+    y == 34 && x >= 13 && x <= 19
+}
+
+priv fn is_central_park(x: u64, y: u64) -> bool { x >= 13 && x <= 15 && y >= 9 && y <= 14 }
+
+pub fn build_city(mut rng: u64) -> Vec<u8> {
+    let tiles: Vec<u8> = Vec.with_capacity<u8>(TILES)
+    for y in 0..H {
+        for x in 0..W {
+            let b = borough(x, y)
+            let roll: u64 = next_random(mut rng) % 100
+            let kind: u8 = if b == 0 {
+                if is_bridge(x, y) { BRIDGE } else { WATER }
+            } else if is_central_park(x, y) {
+                PARK
+            } else if roll < 9 {
+                SHOP
+            } else if roll < 16 {
+                PARK
+            } else if b == 1 && roll < 62 {
+                TOWER
+            } else if roll < 45 {
+                OFFICES
+            } else {
+                HOMES
+            }
+            tiles.push(kind)
+        }
+    }
+    tiles
+}
+
+/// Movement points needed to enter a tile; 0 means it cannot be entered.
+pub fn move_cost(kind: u8) -> u64 {
+    if kind == WATER { 0 } else if kind == PARK || kind == TOWER { 2 } else { 1 }
+}
+
+pub fn distance(a: u64, b: u64) -> u64 {
+    let dx: u64 = if a % W > b % W { a % W - b % W } else { b % W - a % W }
+    let dy: u64 = if a / W > b / W { a / W - b / W } else { b / W - a / W }
+    dx + dy
+}
